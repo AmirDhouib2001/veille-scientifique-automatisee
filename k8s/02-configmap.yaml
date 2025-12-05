@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: veille-config
+  namespace: veille-scientifique
+data:
+  OPENAI_API_BASE: "https://openrouter.ai/api/v1"
+  OPENAI_MODEL: "openrouter/amazon/nova-2-lite-v1:free"
+  CREWAI_TELEMETRY_OPT_OUT: "true"
+  CREWAI_DISABLE_TELEMETRY: "true"
+  CREWAI_SKIP_CREW_MEMORY: "true"
+  CREWAI_TRAIN: "false"
+  CREWAI_STORAGE_DIR: "/tmp/crewai"
+  USE_MCP_ARXIV: "true"
+  POSTGRES_HOST: "postgres-service"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "veille_scientifique"
+  POSTGRES_USER: "veille_user"
+  DB_HOST: "postgres-service"
+  DB_PORT: "5432"
+  DB_NAME: "veille_scientifique"
+  DB_USER: "veille_user"
+

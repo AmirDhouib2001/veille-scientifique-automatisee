@@ -1,0 +1,158 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-deployment
+  namespace: veille-scientifique
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+      - name: backend
+        image: europe-west1-docker.pkg.dev/projet-kube-480114/veille-scientifique/veille-backend:v6
+        ports:
+        - containerPort: 8000
+        env:
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: veille-secrets
+              key: OPENAI_API_KEY
+        - name: OPENROUTER_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: veille-secrets
+              key: OPENROUTER_API_KEY
+        - name: OPENAI_API_BASE
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: OPENAI_API_BASE
+        - name: OPENAI_MODEL
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: OPENAI_MODEL
+        - name: CREWAI_TELEMETRY_OPT_OUT
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: CREWAI_TELEMETRY_OPT_OUT
+        - name: CREWAI_DISABLE_TELEMETRY
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: CREWAI_DISABLE_TELEMETRY
+        - name: CREWAI_SKIP_CREW_MEMORY
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: CREWAI_SKIP_CREW_MEMORY
+        - name: CREWAI_TRAIN
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: CREWAI_TRAIN
+        - name: CREWAI_STORAGE_DIR
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: CREWAI_STORAGE_DIR
+        - name: USE_MCP_ARXIV
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: USE_MCP_ARXIV
+        - name: POSTGRES_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: POSTGRES_HOST
+        - name: POSTGRES_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: POSTGRES_PORT
+        - name: POSTGRES_DB
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: POSTGRES_DB
+        - name: POSTGRES_USER
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: POSTGRES_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: veille-secrets
+              key: POSTGRES_PASSWORD
+        - name: DB_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: DB_HOST
+        - name: DB_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: DB_PORT
+        - name: DB_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: DB_NAME
+        - name: DB_USER
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: DB_USER
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: veille-secrets
+              key: DB_PASSWORD
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 60
+          periodSeconds: 60
+          timeoutSeconds: 10
+          failureThreshold: 5
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+  namespace: veille-scientifique
+spec:
+  selector:
+    app: backend
+  ports:
+  - port: 8000
+    targetPort: 8000
+  type: ClusterIP
+

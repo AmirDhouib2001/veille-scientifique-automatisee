@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend-deployment
+  namespace: veille-scientifique
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+      - name: frontend
+        image: europe-west1-docker.pkg.dev/projet-kube-480114/veille-scientifique/veille-frontend:v6
+        ports:
+        - containerPort: 8501
+        env:
+        - name: BACKEND_API_URL
+          value: "http://backend-service:8000"
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: veille-secrets
+              key: OPENAI_API_KEY
+        - name: OPENROUTER_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: veille-secrets
+              key: OPENROUTER_API_KEY
+        - name: OPENAI_API_BASE
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: OPENAI_API_BASE
+        - name: OPENAI_MODEL
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: OPENAI_MODEL
+        - name: CREWAI_TELEMETRY_OPT_OUT
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: CREWAI_TELEMETRY_OPT_OUT
+        - name: USE_MCP_ARXIV
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: USE_MCP_ARXIV
+        - name: POSTGRES_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: POSTGRES_HOST
+        - name: POSTGRES_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: POSTGRES_PORT
+        - name: POSTGRES_DB
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: POSTGRES_DB
+        - name: POSTGRES_USER
+          valueFrom:
+            configMapKeyRef:
+              name: veille-config
+              key: POSTGRES_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: veille-secrets
+              key: POSTGRES_PASSWORD
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-service
+  namespace: veille-scientifique
+spec:
+  selector:
+    app: frontend
+  ports:
+  - port: 8501
+    targetPort: 8501
+  type: ClusterIP
+
