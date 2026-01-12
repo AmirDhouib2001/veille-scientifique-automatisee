@@ -5,6 +5,7 @@ from crewai import Agent, Task, Crew, Process
 from langchain_openai import ChatOpenAI
 from tools.rag_tool import RAGTool
 from tools.pdf_generator import generate_pdf_report
+from tools.relevance_scorer import RelevanceScorer
 from typing import List, Dict
 import os
 
@@ -39,8 +40,7 @@ class VeilleScientifiqueCrew:
         
         # Initialisation du modèle LLM avec OpenRouter (Grok 4.1 Fast Free)
         self.llm = ChatOpenAI(
-            model="openrouter/x-ai/grok-4.1-fast:free",  # xAI Grok 4.1 Fast Free via OpenRouter
-            temperature=0.3,
+            model="openrouter/meta-llama/llama-3.3-70b-instruct:free,openrouter/google/gemini-2.0-flash-exp:free,openrouter/mistralai/mistral-7b-instruct:free",  # xAI Grok 4.1 Fast Free via OpenRouter
             openai_api_key=os.getenv('OPENAI_API_KEY'),
             openai_api_base=os.getenv('OPENAI_API_BASE', 'https://openrouter.ai/api/v1')
         )
@@ -210,21 +210,40 @@ class VeilleScientifiqueCrew:
     
     def execute_collection(self) -> List[Dict]:
         """
-        Exécute la collecte d'articles depuis arXiv et les stocke dans la base de données
+        Exécute la collecte d'articles depuis arXiv avec scoring de pertinence
         
         Returns:
-            Liste des articles collectés
+            Liste des articles les plus pertinents
         """
         print(f"🔍 Recherche d'articles sur arXiv pour : {self.keyword}")
         
-        # Recherche des articles
-        self.articles = search_arxiv(self.keyword, self.max_articles)
-        
-        if not self.articles:
+        # Récupération d'un pool plus large d'articles (3x le nombre demandé, max 50)
+        pool_size = min(self.max_articles * 3, 50)
+        print(f"   📥 Récupération de {pool_size} articles pour analyse...")
+
+        candidate_articles = search_arxiv(self.keyword, pool_size)
+
+        if not candidate_articles:
             print("❌ Aucun article trouvé")
             return []
-        
-        print(f"✅ {len(self.articles)} articles trouvés")
+
+        print(f"✅ {len(candidate_articles)} articles récupérés")
+
+        # Calcul des scores de pertinence
+        print("🎯 Analyse de la pertinence des articles...")
+        scorer = RelevanceScorer(self.keyword)
+
+        # Tri et sélection des meilleurs articles
+        self.articles = scorer.rank_articles(candidate_articles, top_n=self.max_articles)
+
+        # Affichage des scores (top 3 pour debug)
+        print("\n   📊 Top 3 des articles les plus pertinents :")
+        for i, article in enumerate(self.articles[:3], 1):
+            score = article.get('relevance_score', 0)
+            title_preview = article['title'][:60] + ('...' if len(article['title']) > 60 else '')
+            print(f"      {i}. [{score:.1f}/100] {title_preview}")
+
+        print(f"\n✅ {len(self.articles)} articles les plus pertinents sélectionnés")
         
         # Stockage dans la base de données avec RAG
         print("💾 Stockage dans la base de données avec embeddings...")
@@ -419,7 +438,7 @@ class VeilleScientifiqueCrew:
             Dictionnaire contenant tous les résultats
         """
         print(f"\n{'='*60}")
-        print(f"🚀 DÉMARRAGE DE LA VEILLE SCIENTIFIQUE")
+        print("🚀 DÉMARRAGE DE LA VEILLE SCIENTIFIQUE")
         print(f"   Mot-clé : {self.keyword}")
         print(f"   Nombre d'articles : {self.max_articles}")
         print(f"{'='*60}\n")
@@ -448,7 +467,7 @@ class VeilleScientifiqueCrew:
         pdf_path = self.generate_pdf_report(global_synthesis)
         
         print(f"\n{'='*60}")
-        print(f"✅ VEILLE SCIENTIFIQUE TERMINÉE AVEC SUCCÈS")
+        print("✅ VEILLE SCIENTIFIQUE TERMINÉE AVEC SUCCÈS")
         print(f"{'='*60}\n")
         
         return {

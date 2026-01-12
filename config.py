@@ -18,9 +18,8 @@ class Config:
     # OpenRouter (compatible avec l'API OpenAI)
     OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
     OPENAI_API_BASE = os.getenv('OPENAI_API_BASE', 'https://openrouter.ai/api/v1')
-    OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'openrouter/x-ai/grok-4.1-fast:free')  # Grok 4.1 Fast Free
-    
-    # Application
+    OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'openrouter/meta-llama/llama-3.3-70b-instruct:free,openrouter/google/gemini-2.0-flash-exp:free,openrouter/mistralai/mistral-7b-instruct:free')
+
     MAX_ARTICLES_DEFAULT = int(os.getenv('MAX_ARTICLES_DEFAULT', '10'))
     REPORTS_DIR = os.getenv('REPORTS_DIR', 'reports')
     

@@ -37,7 +37,7 @@ services:
       DB_PASSWORD: veille_password
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-https://openrouter.ai/api/v1}
-      OPENAI_MODEL: ${OPENAI_MODEL:-openrouter/x-ai/grok-4.1-fast:free}
+      OPENAI_MODEL: ${OPENAI_MODEL:-openrouter/meta-llama/llama-3.3-70b-instruct:free,openrouter/google/gemini-2.0-flash-exp:free,openrouter/mistralai/mistral-7b-instruct:free}
       OPENROUTER_API_KEY: ${OPENAI_API_KEY}
       LITELLM_LOG: DEBUG
       CREWAI_TELEMETRY_OPT_OUT: "true"
