@@ -1,11 +1,12 @@
 """
 Agents CrewAI pour la veille scientifique automatisée
 """
-from crewai import Agent, Task, Crew, Process
-from langchain_openai import ChatOpenAI
-from tools.rag_tool import RAGTool
+from crewai import Agent, Task, Crew, Process, LLM
+from tools.custom_rag import CustomRAG          # ✅ RAG From Scratch (BM25 + Cosinus NumPy)
+from tools.database import DatabaseManager      # ✅ Archivage RDS PostgreSQL
 from tools.pdf_generator import generate_pdf_report
 from tools.relevance_scorer import RelevanceScorer
+from config import Config                       # ✅ Import de la configuration sécurisée
 from typing import List, Dict
 import os
 
@@ -36,13 +37,28 @@ class VeilleScientifiqueCrew:
         """
         self.keyword = keyword
         self.max_articles = max_articles
-        self.rag_tool = RAGTool()
+
+        # ✅ RAG From Scratch — BM25 + Similarité Cosinus NumPy (pas de LangChain, pas de pgvector)
+        self.custom_rag = CustomRAG(cache_dir=".rag_cache")
         
-        # Initialisation du modèle LLM avec OpenRouter (Grok 4.1 Fast Free)
-        self.llm = ChatOpenAI(
-            model="openrouter/meta-llama/llama-3.3-70b-instruct:free,openrouter/google/gemini-2.0-flash-exp:free,openrouter/mistralai/mistral-7b-instruct:free",  # xAI Grok 4.1 Fast Free via OpenRouter
-            openai_api_key=os.getenv('OPENAI_API_KEY'),
-            openai_api_base=os.getenv('OPENAI_API_BASE', 'https://openrouter.ai/api/v1')
+        # ✅ Chargement des secrets (AWS ou .env)
+        Config.load_secrets()
+        
+        # On s'assure d'utiliser le premier modèle si c'est une liste séparée par des virgules
+        model_name = Config.OPENAI_MODEL.split(',')[0] if ',' in Config.OPENAI_MODEL else Config.OPENAI_MODEL
+
+        if not model_name:
+            model_name = "bedrock/amazon.nova-micro-v1:0"
+
+        # ✅ LLM via LiteLLM / CrewAI — Amazon Bedrock
+        # LiteLLM lit automatiquement AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+        # AWS_DEFAULT_REGION depuis l'environnement Docker (injecté via .env)
+        # Format du modèle : bedrock/<model_id>
+        self.llm = LLM(
+            model=model_name,
+            aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+            aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+            aws_region_name=os.getenv("AWS_DEFAULT_REGION", "us-east-1")
         )
         
         # Stockage des résultats intermédiaires
@@ -124,13 +140,11 @@ class VeilleScientifiqueCrew:
             description=(
                 f'Rechercher et récupérer {self.max_articles} articles scientifiques récents '
                 f'sur arXiv concernant le sujet : "{self.keyword}". '
-                f'Pour chaque article, extraire : titre, auteurs, résumé, date de publication, et lien PDF. '
-                f'Stocker les articles dans la base de données avec leurs embeddings vectoriels.'
+                f'Pour chaque article, extraire : titre, auteurs, résumé, date de publication, et lien PDF.'
             ),
             agent=agent,
             expected_output=(
-                f'Liste de {self.max_articles} articles avec leurs métadonnées complètes, '
-                f'stockés dans la base de données PostgreSQL avec pgvector.'
+                f'Liste de {self.max_articles} articles avec leurs métadonnées complètes.'
             )
         )
     
@@ -147,7 +161,7 @@ class VeilleScientifiqueCrew:
         return Task(
             description=(
                 f'Pour chaque article collecté sur le sujet "{self.keyword}" : '
-                f'1. Utiliser le contexte RAG pour récupérer les passages les plus pertinents. '
+                f'1. Utiliser le contexte récupéré par le moteur RAG BM25 (from scratch) pour enrichir la compréhension. '
                 f'2. Créer un résumé détaillé (5-8 phrases) basé UNIQUEMENT sur le contenu de l\'article. '
                 f'3. Ne jamais inventer ou ajouter d\'informations non présentes dans l\'article. '
                 f'4. Structurer le résumé de manière claire et cohérente.'
@@ -155,7 +169,7 @@ class VeilleScientifiqueCrew:
             agent=agent,
             expected_output=(
                 'Liste de résumés détaillés pour chaque article, '
-                'avec titre, auteurs, date, et résumé basé sur le contexte RAG.'
+                'avec titre, auteurs, date, et résumé enrichi par le contexte RAG from scratch.'
             )
         )
     
@@ -194,7 +208,7 @@ class VeilleScientifiqueCrew:
         return Task(
             description=(
                 f'Créer une synthèse globale complète sur le sujet "{self.keyword}" en analysant '
-                f'tous les résumés d\'articles. Identifier : '
+                f'tous les résumés d\'articles enrichis par le moteur RAG (BM25 + Cosinus). Identifier : '
                 f'1. Les tendances principales et thèmes récurrents. '
                 f'2. Les découvertes ou innovations importantes. '
                 f'3. Les points de convergence entre les différents articles. '
@@ -244,17 +258,43 @@ class VeilleScientifiqueCrew:
             print(f"      {i}. [{score:.1f}/100] {title_preview}")
 
         print(f"\n✅ {len(self.articles)} articles les plus pertinents sélectionnés")
-        
-        # Stockage dans la base de données avec RAG
-        print("💾 Stockage dans la base de données avec embeddings...")
-        stored_count = self.rag_tool.store_multiple_articles(self.articles, self.keyword)
-        print(f"✅ {stored_count} articles stockés avec succès")
+
+        # ✅ Filtre de seuil : on ne garde que les articles réellement pertinents
+        MIN_RELEVANCE_SCORE = 15.0
+        filtered = [a for a in self.articles if a.get('relevance_score', 0) >= MIN_RELEVANCE_SCORE]
+        if len(filtered) < len(self.articles):
+            rejected = len(self.articles) - len(filtered)
+            print(f"⚠️  {rejected} article(s) rejetés (score < {MIN_RELEVANCE_SCORE}/100) — trop peu pertinents.")
+        if filtered:
+            self.articles = filtered
+        else:
+            # Aucun article au-dessus du seuil : on garde quand même le meilleur
+            print("⚠️  Aucun article très pertinent trouvé — affichage du meilleur résultat disponible.")
+            self.articles = self.articles[:1] if self.articles else []
+
+        print(f"✅ {len(self.articles)} article(s) retenus pour l'analyse LLM")
+
+        # ✅ Archivage Cloud (AWS RDS PostgreSQL) — Stockage froid
+        print("💾 Sauvegarde de l'historique dans PostgreSQL...")
+        try:
+            db = DatabaseManager()
+            stored_count = db.store_multiple_articles(self.articles, self.keyword)
+            print(f"✅ {stored_count} articles archivés dans PostgreSQL.")
+        except Exception as e:
+            print(f"⚠️ Archivage ignoré (PostgreSQL non disponible en local) : {e}")
+
+        # ✅ RAG From Scratch : Indexation en mémoire (BM25 + NumPy)
+        print("🧠 Indexation des articles dans le moteur RAG from scratch...")
+        self.custom_rag.index_articles(self.articles)
+        stats = self.custom_rag.get_statistics()
+        print(f"✅ Index RAG construit : {stats['nombre_chunks']} chunks, vocabulaire de {stats['taille_vocabulaire']} termes")
         
         return self.articles
+
     
     def execute_summarization(self) -> List[Dict]:
         """
-        Exécute la résumé des articles avec RAG
+        Exécute le résumé des articles avec le RAG From Scratch (BM25 + Cosinus NumPy)
         
         Returns:
             Liste des articles avec leurs résumés
@@ -270,8 +310,12 @@ class VeilleScientifiqueCrew:
         for idx, article in enumerate(self.articles, 1):
             print(f"  📄 [{idx}/{len(self.articles)}] Traitement : {article['title'][:60]}...")
             
-            # Récupération du contexte RAG pour l'article
-            context = self.rag_tool.get_context_for_summary(article['title'], self.keyword)
+            # ✅ RAG From Scratch : Recherche par similarité cosinus (BM25 + NumPy)
+            context = self.custom_rag.get_context_for_summarizer(
+                article_title=article['title'],
+                article_summary=article['summary'],
+                top_k=3
+            )
             
             # Création de la tâche de résumé pour cet article
             summary_task = Task(
@@ -368,7 +412,14 @@ class VeilleScientifiqueCrew:
         
         print("📊 Génération de la synthèse globale...")
         
-        # Création du contexte pour la synthèse
+        # ✅ RAG From Scratch : Enrichissement thématique avant synthèse
+        # On interroge le RAG pour regrouper les passages par sous-thème
+        rag_context_thematic = self.custom_rag.get_context_for_synthesizer(
+            theme_query=self.keyword,
+            top_k=5
+        )
+
+        # Contexte classique : tous les résumés
         all_summaries = "\n\n".join([
             f"Article : {article['title']}\nRésumé : {article['summary']}"
             for article in self.article_summaries
@@ -379,6 +430,7 @@ class VeilleScientifiqueCrew:
             description=(
                 f'Créer une synthèse globale complète sur "{self.keyword}" en analysant '
                 f'les résumés suivants :\n\n{all_summaries}\n\n'
+                f'Passages clés identifiés par le moteur RAG (BM25 + Cosinus) :\n{rag_context_thematic}\n\n'
                 f'Identifier :\n'
                 f'1. Les tendances principales et thèmes récurrents\n'
                 f'2. Les découvertes ou innovations importantes\n'

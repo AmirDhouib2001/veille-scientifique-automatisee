@@ -2,7 +2,8 @@
 Configuration de l'application
 """
 import os
-from typing import Dict
+import json
+from typing import Dict, Optional
 
 
 class Config:
@@ -15,18 +16,45 @@ class Config:
     DB_USER = os.getenv('DB_USER', 'veille_user')
     DB_PASSWORD = os.getenv('DB_PASSWORD', 'veille_password')
     
-    # OpenRouter (compatible avec l'API OpenAI)
+    # API LLM (Compatible OpenAI - Actuellement configuré pour Google AI Studio)
     OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
-    OPENAI_API_BASE = os.getenv('OPENAI_API_BASE', 'https://openrouter.ai/api/v1')
-    OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'openrouter/meta-llama/llama-3.3-70b-instruct:free,openrouter/google/gemini-2.0-flash-exp:free,openrouter/mistralai/mistral-7b-instruct:free')
+    OPENAI_API_BASE = os.getenv('OPENAI_API_BASE', 'https://generativelanguage.googleapis.com/v1beta/openai/')
+    OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'openai/gemini-2.0-flash')
 
     MAX_ARTICLES_DEFAULT = int(os.getenv('MAX_ARTICLES_DEFAULT', '10'))
     REPORTS_DIR = os.getenv('REPORTS_DIR', 'reports')
     
-    # RAG - OpenRouter utilise des modèles d'embeddings compatibles
-    EMBEDDING_MODEL = os.getenv('EMBEDDING_MODEL', 'openai/text-embedding-3-small')
-    EMBEDDING_DIMENSION = int(os.getenv('EMBEDDING_DIMENSION', '1536'))
-    TOP_K_RETRIEVAL = int(os.getenv('TOP_K_RETRIEVAL', '5'))
+    # AWS Secrets Manager Configuration
+    AWS_SECRET_NAME = os.getenv('AWS_SECRET_NAME', 'veille_scientifique_secrets')
+    AWS_REGION = os.getenv('AWS_REGION', 'eu-west-3')
+
+    @classmethod
+    def load_secrets(cls):
+        """
+        Charge les secrets depuis AWS Secrets Manager en production.
+        Si cela échoue (ex: en local), utilise les variables d'environnement (.env).
+        """
+        if os.getenv('ENVIRONMENT') == 'production' or os.getenv('USE_AWS_SECRETS') == 'true':
+            try:
+                import boto3
+                from botocore.exceptions import ClientError
+                
+                print(f"🔐 [AWS] Tentative de récupération des secrets : {cls.AWS_SECRET_NAME}")
+                session = boto3.session.Session()
+                client = session.client(service_name='secretsmanager', region_name=cls.AWS_REGION)
+                
+                get_secret_value_response = client.get_secret_value(SecretId=cls.AWS_SECRET_NAME)
+                secret = json.loads(get_secret_value_response['SecretString'])
+                
+                # Surcharge de la clé API si trouvée dans le secret
+                if 'OPENAI_API_KEY' in secret:
+                    cls.OPENAI_API_KEY = secret['OPENAI_API_KEY']
+                    print("✅ [AWS] Clé API chargée depuis Secrets Manager.")
+                
+            except Exception as e:
+                print(f"⚠️ [AWS] Impossible de charger Secrets Manager, fallback sur .env : {e}")
+        else:
+            print("💻 [Local] Utilisation des variables d'environnement locales (.env)")
     
     @classmethod
     def validate(cls) -> Dict[str, bool]:
@@ -37,7 +65,7 @@ class Config:
             Dictionnaire avec les statuts de validation
         """
         return {
-            'openai_api_key': bool(cls.OPENAI_API_KEY and cls.OPENAI_API_KEY != 'your_openrouter_api_key_here' and cls.OPENAI_API_KEY.startswith('sk-')),
+            'openai_api_key': bool(cls.OPENAI_API_KEY and cls.OPENAI_API_KEY != 'your_openrouter_api_key_here'),
             'db_config': all([cls.DB_HOST, cls.DB_PORT, cls.DB_NAME, cls.DB_USER, cls.DB_PASSWORD])
         }
     

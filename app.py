@@ -853,11 +853,200 @@ def display_footer():
     ''', unsafe_allow_html=True)
 
 
+def display_nav_header():
+    """Header de navigation : Home | Dashboard | Feedback."""
+
+    st.markdown("""
+    <style>
+    /* ═══ Sidebar : toujours visible, bouton de réduction masqué ═══ */
+    section[data-testid="stSidebar"] {
+        min-width: 250px !important;
+        max-width: 280px !important;
+        transform: translateX(0) !important;
+        visibility: visible !important;
+    }
+    /* Cache le bouton ">" de réduction dans la sidebar */
+    [data-testid="stSidebarCollapseButton"] {
+        display: none !important;
+    }
+    /* Cache le bouton "<" de réouverture flottant */
+    [data-testid="collapsedControl"] {
+        display: none !important;
+    }
+
+    /* ═══ Header de navigation ═══ */
+    .nav-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.6rem 1.5rem;
+        background: rgba(15,15,25,0.95);
+        border-bottom: 1px solid rgba(99,102,241,0.25);
+        backdrop-filter: blur(12px);
+        margin-bottom: 1.2rem;
+        border-radius: 12px;
+    }
+    .nav-logo {
+        font-size: 1.15rem;
+        font-weight: 700;
+        background: linear-gradient(90deg,#6366f1,#a78bfa);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        letter-spacing: 2px;
+    }
+    .nav-subtitle { color:#64748b; font-size:0.7rem; letter-spacing:3px; }
+    </style>
+    <div class="nav-header">
+        <div>
+            <div class="nav-logo">B.I.S.T</div>
+            <div class="nav-subtitle">BE INFORMED · SCIENCE TRENDS</div>
+        </div>
+        <div></div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # 3 boutons homogènes alignés à droite
+    _, col_home, col_dash, col_feedback = st.columns([4, 1, 1, 1])
+    with col_home:
+        if st.button("Home", key="nav_home", use_container_width=True):
+            st.session_state["page"] = "home"
+            st.rerun()
+    with col_dash:
+        if st.button("Dashboard", key="nav_dashboard", use_container_width=True):
+            st.session_state["page"] = "dashboard"
+            st.rerun()
+    with col_feedback:
+        if st.button("Feedback", key="nav_feedback", use_container_width=True):
+            st.session_state["show_feedback"] = True
+            st.rerun()
+
+
+def show_dashboard():
+    """Page Dashboard — Tendances Scientifiques (Semantic Scholar)."""
+    BACKEND_URL = os.getenv("BACKEND_URL", "http://backend:8000")
+
+    st.markdown("## Dashboard — Tendances Scientifiques")
+    st.markdown(
+        "*Source : [Semantic Scholar](https://www.semanticscholar.org/) "
+        "— synchronisation automatique planifiée*"
+    )
+
+    st.divider()
+
+    # ── Chargement des données ─────────────────────────────────────────────────
+    try:
+        stats_resp  = requests.get(f"{BACKEND_URL}/api/dashboard/stats",       timeout=10)
+        top_resp    = requests.get(f"{BACKEND_URL}/api/dashboard/top-cited?limit=15", timeout=10)
+        latest_resp = requests.get(f"{BACKEND_URL}/api/dashboard/latest?limit=15",   timeout=10)
+
+        stats_data  = stats_resp.json()  if stats_resp.status_code  == 200 else {}
+        top_papers  = top_resp.json().get("papers",  []) if top_resp.status_code  == 200 else []
+        last_papers = latest_resp.json().get("papers",[]) if latest_resp.status_code == 200 else []
+    except Exception as e:
+        st.warning(f"Impossible de charger les données ({e}).")
+        return
+
+    stats  = stats_data.get("stats", {})
+    fields = stats_data.get("fields", [])
+
+    if stats.get("total_papers", 0) == 0:
+        st.info("Aucune donnée disponible. La synchronisation automatique alimentera ce tableau de bord.")
+        return
+
+    # ── KPIs ───────────────────────────────────────────────────────────────────
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Articles indexés",  stats.get("total_papers", 0))
+    c2.metric("Citations moyennes", stats.get("avg_citations", 0))
+    c3.metric("Max citations",      f"{stats.get('max_citations', 0):,}")
+    c4.metric("Total citations",    f"{stats.get('total_citations', 0):,}")
+    c5.metric("Derniere sync",      stats.get("last_sync", "—")[:16])
+
+    st.divider()
+
+    # ── Tableau Top Cités + Graphique Domaines ─────────────────────────────────
+    col_left, col_right = st.columns([3, 2])
+
+    with col_left:
+        st.markdown("### Top 15 — Articles les plus cités")
+        if top_papers:
+            for i, p in enumerate(top_papers, 1):
+                with st.container():
+                    title_link = (
+                        f"[{p['title'][:80]}...]({p['pdf_url']})"
+                        if p.get("pdf_url") else p["title"][:80]
+                    )
+                    st.markdown(
+                        f"**{i}.** {title_link}  \n"
+                        f"<span style='color:#64748b;font-size:0.82rem'>"
+                        f"{(p.get('authors') or 'N/A')[:55]} &nbsp;|&nbsp; "
+                        f"{p.get('publication_date') or p.get('year','?')} &nbsp;|&nbsp; "
+                        f"{p.get('fields_of_study') or '—'}"
+                        f"</span>",
+                        unsafe_allow_html=True
+                    )
+                    col_cit, col_inf, _ = st.columns([1, 1, 3])
+                    col_cit.metric("Citations",  f"{p.get('citation_count', 0):,}")
+                    col_inf.metric("Influentes", f"{p.get('influential_citation_count', 0):,}")
+                    st.markdown("---")
+        else:
+            st.info("Aucun article disponible.")
+
+    with col_right:
+        st.markdown("### Distribution par domaine")
+        if fields:
+            field_data = {f["field"]: f["count"] for f in fields[:12]}
+            st.bar_chart(field_data, use_container_width=True, height=320)
+        else:
+            st.info("Aucune donnée de domaine disponible.")
+
+        st.divider()
+
+        st.markdown("### Derniers articles publiés")
+        if last_papers:
+            for p in last_papers[:8]:
+                title_display = p["title"][:65] + "..." if len(p["title"]) > 65 else p["title"]
+                link = f"[{title_display}]({p['pdf_url']})" if p.get("pdf_url") else title_display
+                st.markdown(
+                    f"**{link}**  \n"
+                    f"<span style='color:#64748b;font-size:0.8rem'>"
+                    f"{p.get('publication_date') or p.get('year','?')} &nbsp;·&nbsp; "
+                    f"{p.get('citation_count', 0)} citations"
+                    f"</span>",
+                    unsafe_allow_html=True
+                )
+                st.markdown("---")
+        else:
+            st.info("Aucun article recent disponible.")
+
+
+
+
 def main():
-    """Fonction principale de l'application"""
+    """Fonction principale — routage entre Home et Dashboard."""
     init_session_state()
-    display_header()
+
+    # ── Sidebar (toutes les pages) ─────────────────────────────────────────────
     display_sidebar()
+
+    # ── Navigation header ──────────────────────────────────────────────────────
+    display_nav_header()
+
+    # ── Toast de feedback ──────────────────────────────────────────────────────
+    if st.session_state.get("feedback_just_sent", False):
+        st.session_state["feedback_just_sent"] = False
+        st.toast(
+            "Feedback enregistre ! Merci pour votre retour, il nous aide a ameliorer B.I.S.T.",
+            icon="📬"
+        )
+
+    # ── Routing ────────────────────────────────────────────────────────────────
+    page = st.session_state.get("page", "home")
+
+    if page == "dashboard":
+        show_dashboard()
+        return  # Ne pas afficher le contenu Home sur le dashboard
+
+    # ── Page Home ─────────────────────────────────────────────────────────────
 
     # Formulaire de recherche
     with st.form(key='search_form'):
@@ -880,7 +1069,7 @@ def main():
             st.warning("Veuillez entrer un mot-clé de recherche")
         else:
             api_key = os.getenv('OPENAI_API_KEY')
-            if not api_key or not api_key.startswith('sk-'):
+            if not api_key:
                 st.error("Clé API non configurée. Ajoutez votre clé dans le fichier .env")
                 return
 
@@ -966,6 +1155,140 @@ def main():
 
     # Footer
     display_footer()
+
+    # Dialog feedback (déclenché par le bouton de la navbar)
+    if st.session_state.get("show_feedback", False):
+        _show_feedback_dialog()
+
+
+@st.dialog("📝 Votre avis sur B.I.S.T", width="large")
+def _show_feedback_dialog():
+    """Dialog de feedback utilisateur custom pour la veille scientifique."""
+
+    BACKEND_URL = os.getenv("BACKEND_URL", "http://backend:8000")
+
+    st.markdown("""
+    <div style="padding:8px 0 16px 0; color:#94a3b8; font-size:0.92rem; line-height:1.6;">
+        Votre retour nous aide à améliorer la qualité de la veille scientifique.
+        <br>Tous les champs marqués <span style="color:#f43f5e">★</span> sont obligatoires.
+    </div>
+    """, unsafe_allow_html=True)
+
+    # --- Email ---
+    email = st.text_input(
+        "📧 Votre email ★",
+        placeholder="prenom.nom@exemple.com",
+        key="fb_email"
+    )
+
+    # --- Dernier mot-clé recherché (pré-rempli si dispo) ---
+    last_keyword = st.session_state.get("last_keyword", "")
+    keyword_searched = st.text_input(
+        "🔍 Mot-clé que vous avez recherché",
+        value=last_keyword,
+        placeholder="ex: machine learning, docker...",
+        key="fb_keyword"
+    )
+
+    st.divider()
+
+    # --- Notes ---
+    st.markdown("#### ⭐ Évaluations")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        overall_rating = st.select_slider(
+            "Note globale ★",
+            options=[1, 2, 3, 4, 5],
+            value=4,
+            format_func=lambda x: "⭐" * x,
+            key="fb_overall"
+        )
+        st.caption("Expérience générale")
+
+    with col2:
+        relevance_rating = st.select_slider(
+            "Pertinence des articles ★",
+            options=[1, 2, 3, 4, 5],
+            value=4,
+            format_func=lambda x: "⭐" * x,
+            key="fb_relevance"
+        )
+        st.caption("Articles bien ciblés ?")
+
+    with col3:
+        summary_quality_rating = st.select_slider(
+            "Qualité des résumés ★",
+            options=[1, 2, 3, 4, 5],
+            value=4,
+            format_func=lambda x: "⭐" * x,
+            key="fb_summary"
+        )
+        st.caption("Résumés clairs et utiles ?")
+
+    st.divider()
+
+    # --- Recommandation ---
+    would_recommend = st.radio(
+        "🤝 Recommanderiez-vous B.I.S.T à un collègue ou camarade ? ★",
+        options=["✅ Oui, absolument !", "❌ Non, pas pour l'instant"],
+        index=0,
+        horizontal=True,
+        key="fb_recommend"
+    )
+
+    # --- Commentaire libre ---
+    comment = st.text_area(
+        "💬 Commentaire libre",
+        placeholder="Partagez vos suggestions, points positifs, axes d'amélioration...",
+        height=120,
+        key="fb_comment"
+    )
+
+    st.divider()
+
+    # --- Boutons ---
+    col_cancel, col_submit = st.columns([1, 2])
+
+    with col_cancel:
+        if st.button("Annuler", key="fb_cancel", use_container_width=True):
+            st.session_state["show_feedback"] = False
+            st.rerun()
+
+    with col_submit:
+        if st.button("✉️ Envoyer mon feedback", key="fb_submit",
+                     type="primary", use_container_width=True):
+
+            # Validation minimale
+            if not email or "@" not in email:
+                st.error("⚠️ Veuillez entrer un email valide.")
+            else:
+                payload = {
+                    "email": email.strip(),
+                    "keyword_searched": keyword_searched.strip(),
+                    "overall_rating": int(overall_rating),
+                    "relevance_rating": int(relevance_rating),
+                    "summary_quality_rating": int(summary_quality_rating),
+                    "would_recommend": would_recommend.startswith("✅"),
+                    "comment": comment.strip(),
+                }
+                try:
+                    resp = requests.post(
+                        f"{BACKEND_URL}/api/feedback",
+                        json=payload,
+                        timeout=10
+                    )
+                    if resp.status_code == 200:
+                        # ✅ On ferme le dialog ET on signale le succès via session_state
+                        # (st.success/balloons dans le dialog sont effacés par st.rerun)
+                        st.session_state["show_feedback"] = False
+                        st.session_state["feedback_just_sent"] = True
+                        st.rerun()
+                    else:
+                        st.error(f"❌ Erreur serveur ({resp.status_code}) : {resp.text}")
+                except Exception as e:
+                    st.error(f"❌ Impossible de joindre le serveur : {e}")
 
 
 if __name__ == "__main__":

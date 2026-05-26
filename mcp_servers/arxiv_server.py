@@ -92,11 +92,21 @@ async def search_arxiv_tool(arguments: dict) -> list[TextContent]:
         )]
     
     try:
-        # Recherche sur arXiv
+        # ✅ Construction d'une query enrichie :
+        # - ti: force la recherche dans le titre
+        # - abs: force la recherche dans le résumé
+        # Cela donne la priorité aux articles où le mot-clé est réellement central
+        # et réduit les faux positifs (articles qui mentionnent le mot en passant)
+        enriched_query = f'(ti:"{keyword}" OR abs:"{keyword}") AND (cat:cs.* OR cat:stat.ML OR cat:eess.*)'
+        
+        # Fallback : si la query enrichie ne retourne rien, on utilisera la query brute
+        simple_query = keyword
+        
+        # Recherche sur arXiv avec la query enrichie
         search = arxiv.Search(
-            query=keyword,
-            max_results=min(max_results, 50),  # Limite à 50 maximum
-            sort_by=arxiv.SortCriterion.SubmittedDate,
+            query=enriched_query,
+            max_results=min(max_results, 50),
+            sort_by=arxiv.SortCriterion.Relevance,  # Tri par pertinence (meilleur que date)
             sort_order=arxiv.SortOrder.Descending
         )
         
@@ -113,6 +123,33 @@ async def search_arxiv_tool(arguments: dict) -> list[TextContent]:
                 "primary_category": result.primary_category
             }
             articles.append(article)
+        
+        # ✅ Fallback : si la query enrichie ne retourne pas assez de résultats,
+        # on complète avec la recherche simple
+        if len(articles) < max_results // 2:
+            search_fallback = arxiv.Search(
+                query=simple_query,
+                max_results=min(max_results, 50),
+                sort_by=arxiv.SortCriterion.Relevance,
+                sort_order=arxiv.SortOrder.Descending
+            )
+            existing_ids = {a['entry_id'] for a in articles}
+            for result in search_fallback.results():
+                if result.entry_id not in existing_ids:
+                    articles.append({
+                        "title": result.title,
+                        "authors": [author.name for author in result.authors],
+                        "summary": result.summary,
+                        "published": result.published.strftime('%Y-%m-%d'),
+                        "pdf_url": result.pdf_url,
+                        "entry_id": result.entry_id,
+                        "categories": result.categories,
+                        "primary_category": result.primary_category
+                    })
+                    if len(articles) >= max_results:
+                        break
+        
+        articles = articles[:max_results]
         
         result_data = {
             "success": True,

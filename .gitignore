@@ -31,3 +31,5 @@ reports/*.pdf
 
 .streamlit/
 
+.rag_cache/
+.venv/
